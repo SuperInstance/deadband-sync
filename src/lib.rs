@@ -19,7 +19,7 @@
 //! assert!(!p.due());
 //! p.observe(1.5);
 //! assert!(p.due());
-//! assert_eq!(p.plan(), SyncPlan::Delta);
+//! assert_eq!(p.plan(), SyncPlan::FullDigest); // first sync always digests
 //! assert!(!p.due()); // planning resets the divergence estimate
 //! ```
 
