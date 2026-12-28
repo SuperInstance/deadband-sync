@@ -1,8 +1,14 @@
 [package]
 name = "deadband-sync"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 description = "Deadband-gated state synchronisation for replicas: sync only when estimated divergence crosses a threshold, with amortised full-digest cadence"
+readme = "README.md"
+repository = "https://github.com/SuperInstance/deadband-sync"
 keywords = ["crdt", "sync", "deadband", "replication"]
 categories = ["algorithms"]
+
+[lib]
+name = "deadband_sync"
+path = "src/lib.rs"
