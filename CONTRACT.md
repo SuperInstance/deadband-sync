@@ -1,0 +1,6 @@
+# CONTRACT — deadband-sync
+Role: decide WHEN a replica pays for synchronisation, and WHAT the sync carries. In: observed change magnitudes (any consistent unit). Out: `due()` verdicts and `SyncPlan` (Delta | FullDigest).
+Signatures: `SyncPlanner::new(delta, digest_every)`, `observe(magnitude)`, `set_divergence(estimate)`, `divergence() -> f64`, `due() -> bool`, `plan() -> SyncPlan`, `syncs()`, `digests()`, `delta() -> f64`, `digest_every() -> u32`. Workload: `workload::run_deadband(delta) -> DeadbandRow`, `workload::run_gossip(GossipConfig, DigestDiscipline) -> GossipRow`.
+Invariants: no sync is due before divergence >= delta (boundary inclusive); `plan()` resets divergence to 0; the first planned sync is always FullDigest; after the first, FullDigests are spaced exactly `digest_every` syncs apart; counters are monotone. Workload functions are deterministic for a fixed seed.
+Not: transport (moves no bytes), state storage, merge semantics (your CRDT merges; this only schedules), budget invariants (escrow-crdt), signal filtering (deadband-filter).
+Measured claims: every number in the README is produced by `workload` and pinned by `tests/reproduction.rs` under the criteria in `docs/PREREG.md`.
