@@ -7,7 +7,20 @@ cadence. Pure logic, zero dependencies; the planner is `no_std` and
 allocation-free. It moves no bytes; your transport executes the plan it
 returns.
 
-```toml
+![Left: stale reads against bytes for each divergence estimate; right: the most versions any replica fell behind against the deadband, on the line delta minus 1 for versions behind and thousands above it for local drift](docs/figures/estimates.svg)
+
+**What it is for.** Many replicas of one state, a link that costs bytes,
+and a tolerance for some staleness: you want each replica to sync only
+when it has drifted far enough to matter, and to say in advance how far
+that is. **What it is not.** It does not move data, merge state or detect
+lost messages, and it bounds only what its divergence estimate bounds: fed
+"versions behind", no replica is `δ` or more versions behind after a check; fed
+local change, replicas that rarely write can fall thousands of versions
+behind (the figure). See [The mathematics: what a deadband
+bounds](#the-mathematics-what-a-deadband-bounds) and [What this version
+does and does not do](#what-this-version-does-and-does-not-do).
+
+```text
 [dependencies]
 deadband-sync = "0.3"
 # no_std targets (the planner only; no `workload` module):
@@ -77,6 +90,111 @@ infinite input makes the planner due at once instead of disabling it
 returns a `ConfigError` for a bad `δ` or cadence; `new` panics. See
 `examples/basic.rs` for a runnable version.
 
+## The mathematics: what a deadband bounds
+
+### The intuition
+
+A deadband is a promise to stay quiet while nothing important has
+changed. Everything hangs on what "changed" is measured against. Measure
+each moment against the moment before, and a slow, steady drift never
+looks like a change, so the replica never syncs while it walks away from
+the truth. Measure against the last thing you sent, and the drift adds
+up until it crosses the line. And whatever you measure, the deadband
+bounds that and nothing else: count your own edits, and you learn
+nothing about edits made elsewhere.
+
+### Definitions
+
+- The **divergence** `D` is the quantity you want to keep small: for
+  example the versions a replica has not seen (a global write counter
+  minus the versions it has seen), or the distance `|x − held|` between
+  a value and the copy made at the last sync.
+- The **estimate** `E` is what you feed the planner: `observe(c)` adds
+  `|c|` to it, `set_divergence(e)` replaces it with `|e|`, and `plan()`
+  resets it to 0. A NaN or infinite input makes it `+∞`.
+- `due()` is `E ≥ δ`. A **check** is one call to `due()`, followed by a
+  sync (`plan()`, after your send succeeds) when it is true.
+- A deadband is **anchored** when `E` measures change since the last
+  sync, and **consecutive** when it measures change since the previous
+  sample.
+
+These are the fleet's "deadbands that act against the last value sent"
+(structure #3 in "The mathematics under the fleet"), the same pattern as
+send-on-delta sampling and event-triggered control.
+
+### The precise statements
+
+**Proposition 5 (a deadband bounds what its estimate bounds;** proven,
+and tested). If at every check the estimate is at least the true
+divergence (`E ≥ D`), and a sync resets both to zero, then after every
+check `D < δ`. If the estimate is not an upper bound, nothing is bounded.
+
+*Proof.* At a check either `E < δ`, so `D ≤ E < δ`; or `E ≥ δ`, and the
+sync sets `D = 0`. ∎ With versions behind as the estimate, `E = D`, and
+since versions are integers the lag after a check is at most `δ − 1`. The
+estimate table under "Measured" shows exactly that (maximum 7, 31, 127,
+511 at `δ` = 8, 32, 128, 512), `tests/estimates.rs` checks it for five
+deadbands, and local-drift estimates, which never hear about other
+replicas' writes, leave 85.0% to 98.6% of reads stale. This is the
+math doc's Proposition 5, and the numbers agree with it.
+
+**Proposition 4 (deadbands must be anchored;** proven, and tested on the
+crate's own planner). `observe` is anchored: the sum of the changes since
+the last sync is at least the distance moved since then (the triangle
+inequality), so by Proposition 5 the error after a check stays below `δ`.
+Feeding `set_divergence` the change since the previous sample is not:
+drift slower than `δ` per sample never makes the planner due, and the
+error grows without bound.
+
+![A value drifting 0.3 per sample: the anchored planner syncs every fourth sample and keeps the held value within delta; the consecutive one is never due and stays at zero](docs/figures/anchoring.svg)
+
+`cargo run --release --example proving_ground` runs one replica through
+1,000 samples under each estimate (`examples/support/anchoring.rs`;
+`tests/readme_tables.rs` checks that this table is what it prints):
+
+| input | estimate fed to `SyncPlanner` (δ = 1) | syncs in 1,000 samples | largest error after a check | error at the end |
+|---|---|---|---|---|
+| drift 0.3 per sample | `observe(step)`: sum of changes since the last sync | 250 | 0.90 | 0.00 |
+| drift 0.3 per sample | `set_divergence(x − held)`: distance from the last sync | 250 | 0.90 | 0.00 |
+| drift 0.3 per sample | `set_divergence(x − previous)`: change since the previous sample | 0 | 300.00 | 300.00 |
+| drift 0.9 per sample | `observe(step)`: sum of changes since the last sync | 500 | 0.90 | 0.00 |
+| drift 0.9 per sample | `set_divergence(x − held)`: distance from the last sync | 500 | 0.90 | 0.00 |
+| drift 0.9 per sample | `set_divergence(x − previous)`: change since the previous sample | 0 | 900.00 | 900.00 |
+| drift 1.5 per sample | `observe(step)`: sum of changes since the last sync | 1000 | 0.00 | 0.00 |
+| drift 1.5 per sample | `set_divergence(x − held)`: distance from the last sync | 1000 | 0.00 | 0.00 |
+| drift 1.5 per sample | `set_divergence(x − previous)`: change since the previous sample | 1000 | 0.00 | 0.00 |
+| swing ±0.6 | `observe(step)`: sum of changes since the last sync | 500 | 0.60 | 0.00 |
+| swing ±0.6 | `set_divergence(x − held)`: distance from the last sync | 0 | 0.60 | 0.00 |
+| swing ±0.6 | `set_divergence(x − previous)`: change since the previous sample | 0 | 0.60 | 0.00 |
+
+The first row reproduces the math doc's test exactly (anchored error
+0.90, consecutive error 300 after 1,000 samples). The last three rows show
+the price of `observe`'s upper bound: on a value that swings back and
+forth it syncs 500 times although the value never moves more than 0.6
+from the last sync, while the exact distance never syncs. Both are sound;
+the sum is cheaper to compute and costs syncs on noisy input.
+
+### A worked example
+
+The `Use` block above: `δ = 32`, a digest every 32 syncs, a global
+counter at 100 and 60 versions seen. The estimate is 40, `40 ≥ 32`, so
+the planner is due; `next_plan()` is `FullDigest` because this is the
+first sync; `plan()` commits it and resets the estimate to 0. Had the
+replica seen 70 versions, the estimate would be 30 and the replica would
+stay quiet, 30 versions behind, which is inside the promise "fewer than
+32". Later syncs carry a digest on syncs 1, 33, 65 and 97 of the first
+hundred (a unit test pins this).
+
+In the anchoring table, a drift of 0.3 per sample sums to 0.3, 0.6, 0.9
+(quiet), then 1.2 (due): one sync every four samples, 250 in 1,000, and
+the largest error after a check is 0.9. At 0.9 per sample it is due every
+second sample (500 syncs); at 1.5, every sample.
+
+**Cost.** `due`, `observe`, `set_divergence`, `next_plan` and `plan` are
+O(1) with no allocation; a `SyncPlanner` is 32 bytes on x86_64 (printed
+by the proving ground). The planner is `no_std` with
+`default-features = false`.
+
 ## Measured — reproduced by this crate
 
 Every number in this section is generated by this crate's own code.
@@ -85,7 +203,7 @@ W1 and W2 come from `src/workload.rs`, are pinned by
 (0.2.0); the estimate tables come from a second, independent simulator
 (0.3.0, pinned as described there). Regenerate with:
 
-```console
+```text
 $ cargo run --example proving_ground --release
 $ cargo run --example gossip_freshness --release
 $ cargo run --example estimates --release
@@ -162,6 +280,9 @@ Digest every 32 syncs:
   5.6× at `δ = 512`. `δ = 8` saves nothing here, because 8 writes land
   every round, so every replica is due every round: set `δ` above the
   per-round write rate.
+- **The figure at the top draws this table.** Left, every row as stale
+  reads against bytes; right, the maximum lag against `δ`, where the
+  versions-behind rows sit on the line `δ − 1` (Proposition 5).
 - **Local drift buys its savings with freshness.** 16–5,670× fewer
   bytes, but replicas end thousands of versions behind and 85–99% of
   reads are stale. The max-key rows are W1's estimate: same 5,034 / 773 /
@@ -209,6 +330,21 @@ stream noise. Where they had disagreed materially, the regenerated
 numbers govern — that is the point of the release. Full claim-by-claim
 accounting: `docs/CLAIM-AUDIT.md`.
 
+The second simulator re-runs the same four rows (`cargo run --release
+--example estimates`, last table): the max-key local-drift estimate with
+no digest bytes charged gives W1's syncs and bytes exactly
+(`tests/cross_check.rs`). Its error column is a different statistic from
+W1's: the p95 over (replica, sample) of the largest per-key error, where
+W1 reports the p95 over rounds of the cross-replica mean of per-node
+error, so the two columns are not expected to match.
+
+| δ | 0.1.0 sync bytes (Python) | this simulator, sync bytes | ratio | 0.1.0 p95 staleness | p95 max-key drift error | syncs |
+|---|---|---|---|---|---|---|
+| 0 (always) | 194,764,800 | 194,863,104 | 1.001 | 0.00 | 0.00 | 1,024,000 |
+| 1 | 17,978,272 | 17,919,456 | 0.997 | 7.98 | 13.42 | 5,034 |
+| 2 | 3,006,912 | 3,096,224 | 1.030 | 14.87 | 19.04 | 773 |
+| 4 | 12,480 | 28,992 | 2.323 | 21.87 | 19.97 | 7 |
+
 ## When NOT to use
 
 - You need a *budget invariant* across replicas (never overspend a
@@ -236,6 +372,56 @@ stream), `constraint-governor` (single-node allocation). Improve/expand
 invitations: a planner that sizes δ from measured drift rate, and a
 digest cadence driven by observed digest usefulness, are both open —
 PRs with seeded measurements welcome.
+
+## What this version does and does not do
+
+Checked against 0.3.0 (`next/` at 60d16cf) on 2026-12-29 with the tests,
+`proving_ground` and `estimates`:
+
+1. **It bounds the estimate, not the staleness.** Nothing in the planner
+   knows what your estimate means. Fed local change, it keeps each
+   replica's unpushed change small and says nothing about how far behind
+   the replica is (85.0% to 98.6% stale reads above).
+2. **The versions-behind bound holds at checks.** "Fewer than `δ`
+   versions behind" is true after each check (Proposition 5). Between
+   checks a replica can fall further behind; consult the planner after
+   every batch of writes, as the simulator does after every round.
+3. **`observe` over-approximates.** It sums sizes of changes, an upper
+   bound on the distance moved, so on input that swings back and forth it
+   syncs when the value has not moved (500 syncs against 0 for the exact
+   distance in the anchoring table). Sound, but not free.
+4. **No message loss, no repair.** The planner does not detect failed or
+   lost syncs; `next_plan()` and `plan()` only let a failed send leave the
+   planner due. The digest's repair job is not simulated.
+5. **The δ ≥ 4 cliff is a property of W1's estimate,** not of the
+   planner (505 of 512 replicas never sync); 0.2.0's explanation was
+   wrong and is corrected above and in the CHANGELOG.
+
+## Reproduce the numbers and figures
+
+```text
+cargo test --all-features                      # unit, integration and README doctests, incl. tests/readme_tables.rs
+cargo run --release --example proving_ground   # W1, the anchoring table, the planner's size
+cargo run --release --example gossip_freshness # W2
+cargo run --release --example estimates        # the estimate, digest-cadence and 0.1.0 tables
+python3 docs/figures/make_figures.py           # redraw both figures from the last two commands
+```
+
+The figure script needs only the Python standard library;
+`docs/figures/svgkit.py` draws the SVGs.
+
+## References
+
+Cited from memory, not re-checked against the papers.
+
+- R. D. Luce. Semiorders and a theory of utility discrimination. *Econometrica* 24(2), 1956 (indifference that is not transitive: why consecutive deadbands drift).
+- M. Miśkowicz. Send-on-delta concept: an event-based data reporting strategy. *Sensors* 6(1), 2006.
+- P. Tabuada. Event-triggered real-time scheduling of stabilizing control tasks. *IEEE Trans. Automatic Control* 52(9), 2007.
+- K. J. Åström, B. Bernhardsson. Comparison of Riemann and Lebesgue sampling for first order stochastic systems. *CDC* 2002.
+- D. S. Parker et al. Detection of mutual inconsistency in distributed systems. *IEEE Trans. Software Engineering* SE-9(3), 1983 (version vectors).
+- M. Shapiro, N. Preguiça, C. Baquero, M. Zawirski. Conflict-free replicated data types. *SSS* 2011.
+- M. S. Papamarcos, J. H. Patel. A low-overhead coherence solution for multiprocessors with private cache memories. *ISCA* 1984 (MESI).
+- Casey, "The mathematics under the fleet" (2026-12-29): Propositions 4 (anchoring) and 5 (a deadband bounds what its estimate bounds).
 
 **Reading this crate as an agent?** Start with `AGENTS.md` — the
 decision tree, failure-mode table and copyable recipes — and
