@@ -1,14 +1,41 @@
 [package]
 name = "deadband-sync"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
+rust-version = "1.70"
 license = "MIT"
-description = "Deadband-gated state synchronisation for replicas: sync only when estimated divergence crosses a threshold, with amortised full-digest cadence"
+description = "Deadband-gated state synchronisation for replicas: sync only when estimated divergence crosses a threshold, with amortised full-digest cadence. Planner is no_std and allocation-free."
 readme = "README.md"
 repository = "https://github.com/SuperInstance/deadband-sync"
-keywords = ["crdt", "sync", "deadband", "replication"]
-categories = ["algorithms"]
+keywords = ["crdt", "sync", "deadband", "replication", "no-std"]
+categories = ["algorithms", "no-std", "no-std::no-alloc"]
 
 [lib]
 name = "deadband_sync"
 path = "src/lib.rs"
+
+[features]
+default = ["std"]
+# The `workload` module (seeded W1/W2 simulations) and
+# `std::error::Error for ConfigError`. Turn off for no_std targets.
+std = []
+
+[package.metadata.docs.rs]
+all-features = true
+
+# Targets that use the `workload` module need the default `std` feature.
+[[example]]
+name = "proving_ground"
+required-features = ["std"]
+
+[[example]]
+name = "gossip_freshness"
+required-features = ["std"]
+
+[[test]]
+name = "reproduction"
+required-features = ["std"]
+
+[[test]]
+name = "cross_check"
+required-features = ["std"]

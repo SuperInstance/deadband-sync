@@ -16,12 +16,26 @@ use deadband_sync::workload::{run_gossip, DigestDiscipline, GossipConfig};
 
 fn main() {
     println!("gossip freshness — W2, K=1024, 600 rounds, seeded (Rust)");
-    println!("{:<6} {:<10} {:>16} {:>16} {:>14} {:>10}", "N", "discipline", "MESI bytes", "CRDT bytes", "reduction", "stale");
+    println!(
+        "{:<6} {:<10} {:>16} {:>16} {:>14} {:>10}",
+        "N", "discipline", "MESI bytes", "CRDT bytes", "reduction", "stale"
+    );
     for n in [64usize, 256, 1024, 4096] {
         for disc in [DigestDiscipline::Naive, DigestDiscipline::Amortised] {
             let r = run_gossip(GossipConfig::full(n), disc);
-            let name = match disc { DigestDiscipline::Naive => "naive", DigestDiscipline::Amortised => "amortised" };
-            println!("{:<6} {:<10} {:>16} {:>16} {:>13.1}% {:>10.3}", r.n, name, r.mesi_bytes, r.crdt_bytes, r.traffic_reduction_pct(), r.stale_frac);
+            let name = match disc {
+                DigestDiscipline::Naive => "naive",
+                DigestDiscipline::Amortised => "amortised",
+            };
+            println!(
+                "{:<6} {:<10} {:>16} {:>16} {:>13.1}% {:>10.3}",
+                r.n,
+                name,
+                r.mesi_bytes,
+                r.crdt_bytes,
+                r.traffic_reduction_pct(),
+                r.stale_frac
+            );
         }
     }
 }

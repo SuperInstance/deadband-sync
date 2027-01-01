@@ -27,8 +27,12 @@ use crate::SyncPlanner;
 pub struct Rng(pub u64);
 
 impl Rng {
-    pub fn new(seed: u64) -> Self { Rng(seed) }
+    /// A generator whose whole stream is fixed by `seed`.
+    pub fn new(seed: u64) -> Self {
+        Rng(seed)
+    }
 
+    /// Next raw 64-bit output (xorshift64*).
     pub fn next_u64(&mut self) -> u64 {
         let mut x = self.0;
         x ^= x >> 12;
@@ -69,6 +73,7 @@ impl Rng {
 /// One row of the W1 deadband sweep.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DeadbandRow {
+    /// The deadband this row was run at (0 means always sync).
     pub delta: f64,
     /// Total sync bytes charged (16 B per changed key + 64 B header
     /// per sync; no digest bytes — see [`run_deadband`]).
@@ -86,7 +91,9 @@ pub struct DeadbandRow {
 fn percentile(samples: &[f64], p: f64) -> f64 {
     let mut s = samples.to_vec();
     s.sort_by(|a, b| a.partial_cmp(b).unwrap());
-    if s.len() == 1 { return s[0]; }
+    if s.len() == 1 {
+        return s[0];
+    }
     let rank = p / 100.0 * (s.len() - 1) as f64;
     let lo = rank.floor() as usize;
     let hi = (lo + 1).min(s.len() - 1);
@@ -126,8 +133,9 @@ pub fn run_deadband(delta: f64) -> DeadbandRow {
     let mut truth = vec![0.0f64; K];
     let mut synced: Vec<Vec<f64>> = vec![vec![0.0; K]; N];
     let mut est: Vec<Vec<f64>> = vec![vec![0.0; K]; N];
-    let mut planners: Vec<SyncPlanner> =
-        (0..N).map(|_| SyncPlanner::new(delta.max(1e-9), u32::MAX)).collect();
+    let mut planners: Vec<SyncPlanner> = (0..N)
+        .map(|_| SyncPlanner::new(delta.max(1e-9), u32::MAX))
+        .collect();
     let mut bytes: u64 = 0;
     let mut syncs: u64 = 0;
     let mut samples: Vec<f64> = Vec::new();
@@ -143,26 +151,33 @@ pub fn run_deadband(delta: f64) -> DeadbandRow {
             let due = if delta == 0.0 {
                 true // Python semantics: div >= 0 is always true
             } else {
-                let div = est[i].iter().zip(&synced[i])
-                    .map(|(a, b)| (a - b).abs()).fold(0.0f64, f64::max);
+                let div = est[i]
+                    .iter()
+                    .zip(&synced[i])
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0f64, f64::max);
                 planners[i].set_divergence(div);
                 planners[i].due()
             };
             if due {
-                let changed = synced[i].iter().zip(&truth)
-                    .filter(|(a, b)| a != b).count() as u64;
+                let changed = synced[i].iter().zip(&truth).filter(|(a, b)| a != b).count() as u64;
                 bytes += changed * 16 + 64;
                 syncs += 1;
-                if delta != 0.0 { planners[i].plan(); }
+                if delta != 0.0 {
+                    planners[i].plan();
+                }
                 synced[i].copy_from_slice(&truth);
                 est[i].copy_from_slice(&truth);
             }
         }
         if rd % 50 == 0 {
             let mut per_node = 0.0;
-            for i in 0..N {
-                per_node += est[i].iter().zip(&truth)
-                    .map(|(a, b)| (a - b).abs()).fold(0.0f64, f64::max);
+            for e in &est {
+                per_node += e
+                    .iter()
+                    .zip(&truth)
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0.0f64, f64::max);
             }
             samples.push(per_node / N as f64);
         }
@@ -193,22 +208,35 @@ pub enum DigestDiscipline {
 /// Sim A/A2's: K=1024, 600 rounds.
 #[derive(Debug, Clone, Copy)]
 pub struct GossipConfig {
+    /// Number of replicas.
     pub n: usize,
+    /// Number of keys (Zipf-distributed traffic).
     pub k: usize,
+    /// Gossip rounds to simulate.
     pub rounds: usize,
+    /// RNG seed; the whole run is fixed by it.
     pub seed: u64,
 }
 
 impl GossipConfig {
+    /// Sim A/A2's configuration at `n` replicas: K=1024, 600 rounds,
+    /// the README's seed.
     pub fn full(n: usize) -> Self {
-        GossipConfig { n, k: 1024, rounds: 600, seed: 0x5EED_00A2 }
+        GossipConfig {
+            n,
+            k: 1024,
+            rounds: 600,
+            seed: 0x5EED_00A2,
+        }
     }
 }
 
 /// One W2 run's accounting.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GossipRow {
+    /// Number of replicas in this run.
     pub n: usize,
+    /// The digest discipline this run used.
     pub discipline: DigestDiscipline,
     /// MESI bytes on the same op stream.
     pub mesi_bytes: u64,
@@ -217,6 +245,7 @@ pub struct GossipRow {
     /// Fraction of reads whose key view was behind the global latest
     /// version at read time.
     pub stale_frac: f64,
+    /// Number of reads counted (the denominator of `stale_frac`).
     pub reads: u64,
 }
 
@@ -235,7 +264,9 @@ fn zipf_cdf(k: usize, s: f64) -> Vec<f64> {
         acc += 1.0 / (r as f64).powf(s);
         cdf.push(acc);
     }
-    for v in &mut cdf { *v /= acc; }
+    for v in &mut cdf {
+        *v /= acc;
+    }
     cdf
 }
 
@@ -297,11 +328,15 @@ pub fn run_gossip(cfg: GossipConfig, discipline: DigestDiscipline) -> GossipRow 
             if is_write[node] {
                 let key = keys[node];
                 mesi_bytes += (sharers[key] as u64) * 24 + 64;
-                if !written_keys.contains(&key) { written_keys.push(key); }
+                if !written_keys.contains(&key) {
+                    written_keys.push(key);
+                }
             }
         }
         for &key in &written_keys {
-            for v in &mut valid[key * n..(key + 1) * n] { *v = false; }
+            for v in &mut valid[key * n..(key + 1) * n] {
+                *v = false;
+            }
             sharers[key] = 0;
         }
         // Batch, as in the Python model: all writers are marked valid
@@ -332,7 +367,9 @@ pub fn run_gossip(cfg: GossipConfig, discipline: DigestDiscipline) -> GossipRow 
         // and spread epidemically — a different (and wrong, here)
         // model; see docs/PREREG.md.
         for node in 0..n {
-            if is_write[node] { gver[keys[node]] += 1; }
+            if is_write[node] {
+                gver[keys[node]] += 1;
+            }
         }
         for node in 0..n {
             let key = keys[node];
@@ -341,17 +378,23 @@ pub fn run_gossip(cfg: GossipConfig, discipline: DigestDiscipline) -> GossipRow 
                 dirty[node * k + key] = true;
             } else {
                 reads += 1;
-                if gver[key] - view[node * k + key] > 0 { stale += 1; }
+                if gver[key] - view[node * k + key] > 0 {
+                    stale += 1;
+                }
             }
         }
         // ---- CRDT gossip merges ----
         let perm = rng.permutation(n);
         let half = n / 2;
-        let pairs: Vec<(usize, usize)> =
-            (0..half).map(|i| (perm[i], perm[half + i])).collect();
-        let pair_dirty: Vec<u64> = pairs.iter().map(|&(a, b)| {
-            (0..k).filter(|&j| dirty[a * k + j] || dirty[b * k + j]).count() as u64
-        }).collect();
+        let pairs: Vec<(usize, usize)> = (0..half).map(|i| (perm[i], perm[half + i])).collect();
+        let pair_dirty: Vec<u64> = pairs
+            .iter()
+            .map(|&(a, b)| {
+                (0..k)
+                    .filter(|&j| dirty[a * k + j] || dirty[b * k + j])
+                    .count() as u64
+            })
+            .collect();
         let merge = |view: &mut Vec<i32>, dirty: &mut Vec<bool>, a: usize, b: usize| {
             for j in 0..k {
                 let m = view[a * k + j].max(view[b * k + j]);
@@ -383,7 +426,9 @@ pub fn run_gossip(cfg: GossipConfig, discipline: DigestDiscipline) -> GossipRow 
                 let digest_round = rd % 32 == 0;
                 for (i, &(a, b)) in pairs.iter().enumerate() {
                     let mut cost = pair_dirty[i] * 20;
-                    if digest_round { cost += 4 * n as u64; }
+                    if digest_round {
+                        cost += 4 * n as u64;
+                    }
                     crdt_bytes += cost;
                     merge(&mut view, &mut dirty, a, b);
                 }

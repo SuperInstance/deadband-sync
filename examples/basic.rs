@@ -16,11 +16,20 @@ fn main() {
         if peer.due() {
             match peer.plan() {
                 SyncPlan::Delta => println!("step {step}: sync deltas only"),
-                SyncPlan::FullDigest => println!("step {step}: sync deltas + version-vector digest"),
+                SyncPlan::FullDigest => {
+                    println!("step {step}: sync deltas + version-vector digest")
+                }
             }
         } else {
-            println!("step {step}: divergence {:.1} < δ — stay silent", peer.divergence());
+            println!(
+                "step {step}: divergence {:.1} < δ — stay silent",
+                peer.divergence()
+            );
         }
     }
-    println!("planned {} syncs, {} of them full digests", peer.syncs(), peer.digests());
+    println!(
+        "planned {} syncs, {} of them full digests",
+        peer.syncs(),
+        peer.digests()
+    );
 }

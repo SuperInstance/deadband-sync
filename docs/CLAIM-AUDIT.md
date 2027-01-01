@@ -1,5 +1,18 @@
 # Claim audit — deadband-sync 0.1.0 → 0.2.0
 
+## Changes in 0.3.0 (2026-12-29)
+
+| Claim | Status |
+|---|---|
+| "δ≥4 is a cliff because per-node estimates saturate" (0.2.0 README) | **false as explained**; the cliff is the local max-key estimate needing a ≈4σ own write. Narrowed; measured in the estimate table |
+| "the usable region is δ≈1–2" | **narrowed** to "for this estimate": 85–96% stale reads there |
+| `set_divergence(versions behind)` bounds lag at δ − 1 | **tested** (`versions_behind_bounds_staleness_by_delta`) and measured |
+| Local-drift estimates do not bound staleness | **tested** (`local_estimates_do_not_bound_staleness`) and measured |
+| Two simulators agree on W1 | **tested** exactly (`tests/cross_check.rs`) |
+| NaN cannot stop synchronisation | was **false** (0.2.0 bug); fixed and tested |
+| README code compiles | was **false** (0.2.0 `Use` block used undefined names); now a doctest |
+| no_std, allocation-free planner; MSRV 1.70 | **tested** (thumbv7em build; `cargo +1.70.0 test`) |
+
 Method (claim-debt rule, Duet Round 6 Q3): every capability and number
 in the 0.1.0 description, README, crate docs and CONTRACT is listed and
 marked **implemented+tested**, **implemented, untested**, or **absent**,

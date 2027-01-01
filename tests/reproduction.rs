@@ -4,37 +4,48 @@
 //! snapshot at the bottom was recorded after the first run and serves
 //! as a regression tripwire, not a prediction.
 
-use deadband_sync::workload::{
-    run_deadband, run_gossip, DigestDiscipline, GossipConfig,
-};
+use deadband_sync::workload::{run_deadband, run_gossip, DigestDiscipline, GossipConfig};
 
 #[test]
 fn w1_bytes_strictly_decrease_and_delta2_cuts_10x() {
     // PREREG criteria 1–2.
-    let rows: Vec<_> = [0.0, 1.0, 2.0, 4.0].iter().map(|&d| run_deadband(d)).collect();
+    let rows: Vec<_> = [0.0, 1.0, 2.0, 4.0]
+        .iter()
+        .map(|&d| run_deadband(d))
+        .collect();
     for w in rows.windows(2) {
-        assert!(w[0].bytes > w[1].bytes, "bytes must strictly decrease: {:?}", rows);
+        assert!(
+            w[0].bytes > w[1].bytes,
+            "bytes must strictly decrease: {:?}",
+            rows
+        );
     }
     assert!(
         rows[2].bytes * 10 <= rows[0].bytes,
-        "δ=2 must cut bytes ≥10× vs always-sync: {:?}", rows
+        "δ=2 must cut bytes ≥10× vs always-sync: {:?}",
+        rows
     );
 }
 
 #[test]
 fn w1_staleness_grows_with_delta_and_cliff_at_4() {
     // PREREG criteria 3–4.
-    let rows: Vec<_> = [0.0, 1.0, 2.0, 4.0].iter().map(|&d| run_deadband(d)).collect();
+    let rows: Vec<_> = [0.0, 1.0, 2.0, 4.0]
+        .iter()
+        .map(|&d| run_deadband(d))
+        .collect();
     for w in rows.windows(2) {
         assert!(
             w[0].p95_staleness <= w[1].p95_staleness,
-            "p95 staleness must be non-decreasing in δ: {:?}", rows
+            "p95 staleness must be non-decreasing in δ: {:?}",
+            rows
         );
     }
     assert!(rows[1].p95_staleness > 0.0 && rows[1].p95_staleness <= 25.0);
     assert!(
         rows[3].syncs * 10 < rows[2].syncs,
-        "δ=4 cliff: syncs must collapse vs δ=2: {:?}", rows
+        "δ=4 cliff: syncs must collapse vs δ=2: {:?}",
+        rows
     );
 }
 
@@ -63,7 +74,11 @@ fn w1_snapshot_matches_readme_table() {
         let r = run_deadband(d);
         assert_eq!(r.bytes, bytes, "bytes drifted at δ={d}");
         assert_eq!(r.syncs, syncs, "syncs drifted at δ={d}");
-        assert!((r.p95_staleness - p95).abs() < 1e-4, "p95 drifted at δ={d}: {}", r.p95_staleness);
+        assert!(
+            (r.p95_staleness - p95).abs() < 1e-4,
+            "p95 drifted at δ={d}: {}",
+            r.p95_staleness
+        );
     }
 }
 
@@ -71,15 +86,26 @@ fn w1_snapshot_matches_readme_table() {
 fn w2_staleness_grows_and_digest_cadence_decides_bytes() {
     // PREREG criteria 6–7, at reduced scale for test speed
     // (K=256, 120 rounds; full scale lives in the example).
-    let small = GossipConfig { n: 64, k: 256, rounds: 120, seed: 0x5EED_00A2 };
-    let mid = GossipConfig { n: 512, k: 256, rounds: 120, seed: 0x5EED_00A2 };
+    let small = GossipConfig {
+        n: 64,
+        k: 256,
+        rounds: 120,
+        seed: 0x5EED_00A2,
+    };
+    let mid = GossipConfig {
+        n: 512,
+        k: 256,
+        rounds: 120,
+        seed: 0x5EED_00A2,
+    };
     let naive_small = run_gossip(small, DigestDiscipline::Naive);
     let naive_mid = run_gossip(mid, DigestDiscipline::Naive);
     let amort_mid = run_gossip(mid, DigestDiscipline::Amortised);
     assert!(
         naive_mid.stale_frac > naive_small.stale_frac,
         "stale fraction must grow with N: {} vs {}",
-        naive_small.stale_frac, naive_mid.stale_frac
+        naive_small.stale_frac,
+        naive_mid.stale_frac
     );
     assert!(
         naive_mid.crdt_bytes > naive_mid.mesi_bytes,
